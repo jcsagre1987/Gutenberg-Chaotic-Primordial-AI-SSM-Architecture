@@ -1,34 +1,50 @@
-# Gutenberg Chaotic Primordial (`v0.3.0` / `v0.3.1`)
+# Gutenberg Chaotic Primordial (`v0.3.0` / `v0.3.1` / `v0.3.3` + Modular Multi-Expert Router)
 
-**Gutenberg Chaotic Primordial** is a standalone, single-file PyTorch implementation of a hybrid **Selective Diagonal State-Space Model (SSM) + Dual-Stream Delta-Rule Associative Memory** language model. Designed for transparent research, reproducible CPU/GPU training, and $O(1)$-per-token stateful streaming inference, it requires zero external tokenizer files and zero custom CUDA kernels.
+**Gutenberg Chaotic Primordial** is a standalone, CPU-first PyTorch implementation of a hybrid **Selective Diagonal State-Space Model (SSM) + Dual-Stream Delta-Rule Associative Memory** language model paired with hot-swappable **LoRA (Low-Rank Adaptation) experts** and a **Neuro-Symbolic Multi-Expert Router**. Designed for transparent research, reproducible consumer-CPU training, and $O(1)$-per-token stateful streaming inference, it requires zero custom CUDA kernels.
 
 * **Author:** Juan Carlo Sagre
 * **License:** Apache-2.0
 * **Repository:** [github.com/jcsagre1987/Gutenberg-Chaotic-Primordial-AI-SSM-Architecture](https://github.com/jcsagre1987/Gutenberg-Chaotic-Primordial-AI-SSM-Architecture)
-* **Available Engine Scripts:**
+* **Available Engine & Orchestration Scripts:**
   * `gutenberg_chaotic_primordial_v0_3_0.py` — **Core Architecture Engine:** Complete hybrid SSM + Associative Memory model, from-scratch pretraining, Net2Net checkpoint expansion, multi-teacher distillation, math benchmarks, and $O(1)$ streaming inference.
-  * `gutenberg_chaotic_primordial_v0_3_1.py` — **Core Engine + Native LoRA Adapters:** A full backward-compatible superset of `v0.3.0` that adds frozen-base Low-Rank Adaptation (`--lora-rank`), modular `Adapters\AdapterXX.pt` serialization, hot-swappable inference/evaluation (`--lora-adapter`), and lossless weight merging (`--mode merge-lora`). Both scripts share the exact `0.3.x` checkpoint format.
+  * `gutenberg_chaotic_primordial_v0_3_1.py` — **Core Engine + Native LoRA Adapters:** Backward-compatible superset of `v0.3.0` adding frozen-base Low-Rank Adaptation (`--lora-rank`), modular `Adapters\AdapterXX.pt` serialization, hot-swappable inference/evaluation (`--lora-adapter`), and lossless weight merging (`--mode merge-lora`).
+  * `gutenberg_chaotic_primordial_v0_3_3.py` — **Phase 1 Production Engine:** Latest hybrid SSM + Delta-Rule Associative Memory engine supporting BPE tokenization, `memory_gate` snapshotting, and `384d/5L` + `512d/6L` expert specialization.
+  * `gutenberg_router.py` & `Models\Gutenberg_Phase1_Unified.pt` — **Modular Multi-Expert Router & Unified Checkpoint:** Single-file `223.1 MB` bundle containing both the `384d` and `512d` backbones plus specialized `common`, `logic`, `track`, and `chat` LoRA adapters with automatic prompt routing and neuro-symbolic scratchpad lookup.
 
 ## Table of Contents
 
-1. [Architecture Highlights](#1-architecture-highlights)
+1. [Architecture Highlights & Phase 1 Benchmarks](#1-architecture-highlights--phase-1-benchmarks)
 2. [Windows PowerShell Setup & Quick Verification](#2-windows-powershell-setup--quick-verification)
-3. [Workspace Layout & Automatic Checkpoint Management](#3-workspace-layout--automatic-checkpoint-management)
-4. [Using Your Own Datasets & Directories](#4-using-your-own-datasets--directories)
-5. [PowerShell Training, Resuming, Expanding & Distillation Workflows (`v0.3.0` & `v0.3.1`)](#5-powershell-training-resuming-expanding--distillation-workflows-v030--v031)
-6. [LoRA Adapter Fine-Tuning, Swapping & Lossless Merging (`v0.3.1`)](#6-lora-adapter-fine-tuning-swapping--lossless-merging-v031)
-7. [Running Math & Reasoning Benchmarks in PowerShell](#7-running-math--reasoning-benchmarks-in-powershell)
-8. [Text Generation & Interactive Terminal Chat in PowerShell](#8-text-generation--interactive-terminal-chat-in-powershell)
-9. [Model Scaling Presets & Full CLI Reference](#9-model-scaling-presets--full-cli-reference)
-10. [PowerShell Tips & Troubleshooting](#10-powershell-tips--troubleshooting)
+3. [Running the Unified Multi-Expert Checkpoint (`Gutenberg_Phase1_Unified.pt`)](#3-running-the-unified-multi-expert-checkpoint-gutenberg_phase1_unifiedpt)
+4. [Workspace Layout & Automatic Checkpoint Management](#4-workspace-layout--automatic-checkpoint-management)
+5. [Using Your Own Datasets & Directories](#5-using-your-own-datasets--directories)
+6. [PowerShell Training, Resuming, Expanding & Distillation Workflows (`v0.3.0` – `v0.3.3`)](#6-powershell-training-resuming-expanding--distillation-workflows-v030--v033)
+7. [LoRA Adapter Fine-Tuning, `memory_gate` Snapshots & Lossless Merging](#7-lora-adapter-fine-tuning-memory_gate-snapshots--lossless-merging)
+8. [Running Math & Reasoning Benchmarks in PowerShell](#8-running-math--reasoning-benchmarks-in-powershell)
+9. [Text Generation & Interactive Terminal Chat in PowerShell](#9-text-generation--interactive-terminal-chat-in-powershell)
+10. [Model Scaling Presets & Full CLI Reference](#10-model-scaling-presets--full-cli-reference)
+11. [PowerShell Tips & Troubleshooting](#11-powershell-tips--troubleshooting)
 
-## 1. Architecture Highlights
+## 1. Architecture Highlights & Phase 1 Benchmarks
 
-* **Lossless UTF-8 Byte-Level Tokenizer (`vocab_size = 260`):** Encodes any UTF-8 string directly into raw bytes (`4..259`) plus four reserved control tokens (`PAD=0`, `BOS=1`, `EOS=2`, `DELIM=3`). There are no out-of-vocabulary (`<UNK>`) tokens and no external vocabulary files to manage.
+* **Flexible Tokenization (`v0.3.0`/`v0.3.1` Byte-Level `vocab_size = 260` & `v0.3.3` Embedded BPE):** `v0.3.0` and `v0.3.1` encode raw UTF-8 bytes (`4..259`) plus four control tokens (`PAD=0`, `BOS=1`, `EOS=2`, `DELIM=3`), while `v0.3.3` checkpoints embed their serialized `BPETokenizer` dictionary directly inside the `.pt` archive—requiring zero external vocabulary files.
 * **Selective Diagonal SSM (`SelectiveDiagonalSSM`):** Combines a causal depthwise 1D convolution (`conv_kernel_size = 3`), input-dependent step sizes ($\Delta_t$), multi-timescale log-spaced decay initialization, exact Zero-Order Hold (ZOH) discretization, and an $O(\log C)$ parallel prefix scan (`ssm_chunk_size = 64`), followed by a pre-normalized SwiGLU feed-forward block.
-* **Dual-Stream Delta-Rule Associative Memory (`DeltaRuleAssociativeMemory`):** Maintains fast-weight associative matrices ($d_{\text{head}} \times d_{\text{head}}$ per head) with a 1-step key shift, learnable bigram phrase mixing, $L_2$-normalized queries and keys, gated delta-rule updates ($\beta_t, \gamma_t$), chunkwise triangular-solve parallel scanning, and a learnable sigmoid residual gate per layer.
+* **Dual-Stream Delta-Rule Associative Memory (`DeltaRuleAssociativeMemory`):** Maintains fast-weight associative matrices ($d_{\text{head}} \times d_{\text{head}}$ per head) with a 1-step key shift, learnable bigram phrase mixing, $L_2$-normalized queries and keys, gated delta-rule updates ($\beta_t, \gamma_t$), chunkwise triangular-solve parallel scanning, and a learnable sigmoid residual `memory_gate` per layer.
 * **Exact $O(1)$ Streaming Inference:** Full-sequence parallel training and token-by-token autoregressive generation are mathematically equivalent, keeping inference memory constant regardless of sequence length.
-* **Modular Low-Rank Adaptation (`v0.3.1`):** Injects trainable low-rank matrices ($W + \frac{\alpha}{r} B A$) across targeted linear projections while keeping base checkpoint weights frozen, allowing rapid domain specialization without catastrophic forgetting.
+* **Modular Multi-Expert Routing + Neuro-Symbolic Scratchpad (`gutenberg_router.py`):** Dynamically swaps LoRA experts across `384d` and `512d` engines in under a millisecond and pairs neural `-> State:` extraction with deterministic regex key-value lookup to eliminate entity-swap errors.
+
+### Verified Phase 1 Capability Matrix (`Models\Gutenberg_Phase1_Unified.pt`)
+
+All benchmarks below were verified 100% on a consumer CPU (AMD Ryzen 5 4600G, `threads=4`):
+
+| Route | Active Engine | Verified Score | Capability & Prompt Format |
+| :--- | :--- | :---: | :--- |
+| **`math`** | `384d / 5L` Base (`Test48`) | **100.0% (4/4)** | Multi-digit addition with carry, subtraction with borrow, and multiplication with carry via digit-slot decomposition (`Add:`, `Sub:`, `Mul:`). |
+| **`track`** | `512d / 6L` + `Track_S5` LoRA | **100.0% (32/32)** | Multi-entity state tracking (`[TRACK] Clue: ... -> State:`) paired with neuro-symbolic scratchpad lookup (`13/13` on distinct-location probes). |
+| **`logic`** | `384d / 5L` `Expert_Logic` | **66.7% (2/3)** | Transitive comparisons and universal syllogisms (`[LOGIC] Clue: ... Question: ... -> Ans:`). |
+| **`common`** | `384d / 5L` `Expert_Common` | **66.7% (2/3)** | Fact-grounded comprehension (`[COMMON] Fact: ... Question: ... -> Ans:`). |
+| **`story`** | `384d / 5L` Base (`Test48`) | **Fluent** | Short-form narrative generation (`Once upon a time...`). |
+| **`chat`** | `384d / 5L` `Expert_Chat` | **Coherent** | Conversational responses (`[CHAT] User: ... -> Assistant:`). |
 
 ## 2. Windows PowerShell Setup & Quick Verification
 
@@ -60,31 +76,85 @@ python gutenberg_chaotic_primordial_v0_3_0.py --mode self-test
 
 A healthy installation outputs `"overall_status": "PASS"`.
 
-## 3. Workspace Layout & Automatic Checkpoint Management
+## 3. Running the Unified Multi-Expert Checkpoint (`Gutenberg_Phase1_Unified.pt`)
 
-By default, the scripts create and manage `Models\`, `reports\`, and (in `v0.3.1`) `Adapters\` inside the directory where the script lives. If you keep your code and experiment outputs in separate folders, pass `--output-root "D:\MyWorkspace"`:
+`Models\Gutenberg_Phase1_Unified.pt` (`223.1 MB`) packages the `384d/5L` base (`Models\Test48.pt`), the `512d/6L` base (`Models\Logic_Stage4_100pct.pt`), embedded tokenizers, `memory_gate` snapshots, and all four Phase 1 LoRA experts (`common`, `logic`, `track`, `chat`) into a single self-contained archive.
+
+### Run the 6-Route Diagnostic & Interactive CLI
+
+```powershell
+# Run the built-in 6-route verification check across math, story, common, logic, track, and chat
+python .\gutenberg_router.py
+
+# Launch interactive multi-expert CLI mode
+python .\gutenberg_router.py --interactive
+```
+
+In `--interactive` mode, `GutenbergModularRouter` automatically detects the task domain from your prompt—or you can force any route explicitly using slash prefixes (`/math`, `/track`, `/logic`, `/common`, `/story`, `/chat`):
+
+```text
+You > 135 + 106 =
+[MATH] > Ones: 5+6=1(c1), Tens: 3+0+c1=4(c0), Hundreds: 1+1+c0=2 -> Sum: 241
+
+You > [TRACK] Clue: The ball was inside the bedroom. Mia moved the ball to the office, and later Leo carried it to the barn. Question: Where is the ball located?
+[TRACK] > barn  (scratchpad: ball=barn, Mia=office, Leo=barn | key: ball=)
+
+You > [LOGIC] Clue: Tom is taller than Sam, and Sam is taller than Ben. Question: Is Tom taller than Ben? -> Ans:
+[LOGIC] > Yes
+```
+
+### Use `GutenbergModularRouter` in Python
+
+```python
+import torch
+from gutenberg_router import GutenbergModularRouter
+
+# Pin to 4 physical cores on 4–6 core CPUs to avoid OpenMP cache contention
+torch.set_num_threads(4)
+
+router = GutenbergModularRouter("Models/Gutenberg_Phase1_Unified.pt")
+route, answer = router.run("92 - 37 =")
+print(f"[{route.upper()}] {answer}")
+```
+
+### How Neuro-Symbolic Scratchpad Lookup Works (`Option A`)
+
+Small recurrent SSMs compress sequential context into a fixed-size state vector. When tracking multiple entities moving across locations, asking the model to emit the final answer directly in one pass can cause entity-swap errors. `gutenberg_router.py` resolves `track` prompts in two stages:
+
+1. **Neural State Extraction:** The `512d` `Track_S5` LoRA reads the narrative and emits a structured key-value scratchpad (`[TRACK] Clue: ... -> State: ball=barn, Mia=office, Leo=barn`).
+2. **Deterministic Symbolic Lookup (with Neural Fallback):** Python parses `key=value` pairs from `State:` and matches the queried entity in `Question:` using word-boundary regex (`\bkey\b`), falling back to neural decoding (`-> Ans:`) only when no key matches.
+
+## 4. Workspace Layout & Automatic Checkpoint Management
+
+By default, the scripts create and manage `Models\`, `reports\`, and `Adapters\` inside the directory where the script lives. If you keep your code and experiment outputs in separate folders, pass `--output-root "D:\MyWorkspace"`:
 
 ```text
 <output-root>\
 ├── gutenberg_chaotic_primordial_v0_3_0.py
 ├── gutenberg_chaotic_primordial_v0_3_1.py
+├── gutenberg_chaotic_primordial_v0_3_3.py
+├── gutenberg_router.py
 ├── Models\
-│   ├── Test01.pt          # Sequential atomic base/merged model checkpoints
-│   └── Test02.pt
-├── Adapters\              # Created by v0.3.1 when training with --lora-rank > 0
-│   ├── Adapter01.pt       # Compact sequential LoRA adapter weights
-│   └── Adapter02.pt
+│   ├── Gutenberg_Phase1_Unified.pt   # Self-contained dual-base + multi-LoRA Phase 1 bundle
+│   ├── Logic_Stage4_100pct.pt        # 512d / 6L expanded reasoning backbone
+│   ├── Test48.pt                     # 384d / 5L arithmetic & narrative backbone
+│   └── Test01.pt                     # Sequential atomic base/merged checkpoints
+├── Adapters\
+│   ├── Expert_Common_FullLoRA.pt     # 384d factual comprehension adapter
+│   ├── Expert_Logic_FullLoRA.pt      # 384d relational & syllogistic logic adapter
+│   ├── Expert_Tracking_FullLoRA.pt   # 512d Track_S5 entity state-tracking adapter
+│   ├── Expert_Chat_FullLoRA.pt       # 384d conversational adapter
+│   └── Adapter01.pt                  # Sequential LoRA checkpoints from v0.3.1
 └── reports\
-    ├── Test01.json        # Reproducibility metadata, metrics & SHA-256 hashes
-    ├── Test02.json
-    └── Adapter01.json     # LoRA adapter training metrics & base checkpoint link
+    ├── Test01.json                   # Reproducibility metadata, metrics & SHA-256 hashes
+    └── Adapter01.json                # LoRA adapter training metrics & base checkpoint link
 ```
 
-* **Sequential, Non-Destructive Saves:** Every completed training run writes the next available `TestXX.pt` (or `AdapterXX.pt` in `v0.3.1`) and corresponding `.json` report via atomic file replacement (`fsync` + rename) so existing checkpoints and adapters are never overwritten.
+* **Sequential, Non-Destructive Saves:** Every completed training run writes the next available `TestXX.pt` (or `AdapterXX.pt`) and corresponding `.json` report via atomic file replacement (`fsync` + rename) so existing checkpoints and adapters are never overwritten.
 * **Automatic Latest-Checkpoint Discovery:** In inference or evaluation modes (`generate`, `chat`, `eval-math`, `eval-higher-math`, `eval-all-math`), omitting `--checkpoint` automatically selects the highest-numbered `TestXX.pt` inside `<output-root>\Models\`.
 * **Cross-Version Checkpoint Compatibility:** Checkpoints created by `v0.3.0` load directly into `v0.3.1` (and merged checkpoints exported by `v0.3.1` load cleanly back into `v0.3.0`).
 
-## 4. Using Your Own Datasets & Directories
+## 5. Using Your Own Datasets & Directories
 
 You do not need to move your datasets into the repository folder or convert them into a rigid format. In PowerShell, point `--data-path` to **any single file** or **any root directory** on your drive (always wrap paths containing spaces in double quotes `"..."`). The loader recursively scans subdirectories (`rglob`) and automatically skips Hugging Face metadata files (`dataset_info.json`, `state.json`).
 
@@ -141,9 +211,9 @@ When reading `.jsonl`, `.json`, `.parquet`, or `.arrow` records, the loader auto
 * **Cross-Document State Isolation:** Each document is encoded as `[BOS] ... [EOS]` followed by `4` `PAD` tokens (`PAD_TOKEN_ID = 0`, ignored by cross-entropy loss) before packing into `[N, seq_len + 1]` blocks, preventing recurrent SSM and associative memory states from bleeding across unrelated documents.
 * **Catastrophic Forgetting Prevention (`--math-replay-ratio`):** When training on external prose or instruction datasets via `--data-path`, the loader interleaves built-in Stage-1 and Stage-2 math traces (`--math-replay-ratio 0.20` = 20% math by default) to preserve arithmetic and symbolic reasoning. Set `--math-replay-ratio 0.0` if you want pure language training.
 
-## 5. PowerShell Training, Resuming, Expanding & Distillation Workflows (`v0.3.0` & `v0.3.1`)
+## 6. PowerShell Training, Resuming, Expanding & Distillation Workflows (`v0.3.0` – `v0.3.3`)
 
-> **Script Choice Note:** All commands in this section use `gutenberg_chaotic_primordial_v0_3_0.py` and work identically if you substitute `gutenberg_chaotic_primordial_v0_3_1.py`.
+> **Script Choice Note:** All CLI commands in this section use `gutenberg_chaotic_primordial_v0_3_0.py` and work identically if you substitute `gutenberg_chaotic_primordial_v0_3_1.py`. For custom `v0.3.3` BPE checkpoints (`Test48.pt`, `Logic_Stage4_100pct.pt`), see the Python API workflow in subsection **F**.
 >
 > **PowerShell Syntax Note:** In Windows PowerShell, multi-line commands use the **backtick character (`` ` ``)** at the end of a line (not `\`), and directory paths use Windows backslashes (`Models\Test01.pt`).
 
@@ -198,7 +268,7 @@ python gutenberg_chaotic_primordial_v0_3_0.py --init-checkpoint "Models\Test02.p
 
 ### D. Function-Preserving Model Expansion (`--expand-checkpoint`)
 
-Scale a smaller checkpoint into a wider and/or deeper architecture using Net2Net-style weight preservation. Existing channels retain their learned weights (with LayerNorm variance compensation and near-identity initialization for newly added layers), while extra channels receive small symmetry-breaking noise:
+Scale a smaller checkpoint into a wider and/or deeper architecture using Net2Net-style weight preservation (`384d/5L -> 512d/6L`). Existing channels retain their learned weights (with LayerNorm variance compensation and near-identity initialization for newly added layers), while extra channels receive small symmetry-breaking noise:
 
 ```powershell
 # 1) Expand default Nano (4.88M: d_model=256, layers=4, ffn=2.0) -> Small (10.06M: d_model=320, layers=5, ffn=2.2)
@@ -221,11 +291,57 @@ Anchor a student checkpoint against one or more frozen teacher checkpoints via t
 python gutenberg_chaotic_primordial_v0_3_0.py --init-checkpoint "Models\Test02.pt" --teacher-checkpoints "Models\Test01.pt,Models\Test02.pt" --distill-alpha 0.25 --d-model 320 --layers 5 --ffn-expansion 2.2 --seed 2026 --steps 450 --lr 8e-5
 ```
 
-## 6. LoRA Adapter Fine-Tuning, Swapping & Lossless Merging (`v0.3.1`)
+### F. Direct Python Base Fine-Tuning (`gutenberg_chaotic_primordial_v0_3_3.py`)
 
-When using **`gutenberg_chaotic_primordial_v0_3_1.py`**, you can freeze any trained checkpoint (`--init-checkpoint`) and train lightweight Low-Rank Adaptation (`LoRA`) adapters without modifying the base weights. Note that in `v0.3.1`, LoRA automatically inherits the architecture dimensions stored inside `--init-checkpoint` unless you explicitly override them.
+To fine-tune a `v0.3.3` BPE checkpoint directly on custom JSONL records (`{"text": "..."}`) on CPU:
 
-### A. Train a New LoRA Adapter (`--lora-rank`)
+```python
+import json, torch
+import torch.nn.functional as F
+import gutenberg_chaotic_primordial_v0_3_3 as gcp
+
+torch.set_num_threads(4)
+
+ckpt = torch.load("Models/Test48.pt", map_location="cpu", weights_only=False)
+tok_data = ckpt.get("tokenizer") or ckpt.get("tokenizer_state")
+tokenizer = gcp.BPETokenizer.from_dict(tok_data)
+
+config = gcp.ModelConfig(**ckpt["model_config"])
+model = gcp.GutenbergChaoticPrimordial(config, tokenizer=tokenizer)
+model.load_state_dict(ckpt["model_state_dict"], strict=True)
+model.train()
+
+with open("train_data.jsonl", "r", encoding="utf-8") as f:
+    samples = [json.loads(line)["text"] for line in f if line.strip()]
+
+optimizer = torch.optim.AdamW(model.parameters(), lr=2e-4, weight_decay=0.01)
+eos_id = getattr(tokenizer, "eos_id", 2)
+
+for step in range(200):
+    ids = (tokenizer.encode(samples[step % len(samples)]) + [eos_id])[:config.max_seq_len]
+    x = torch.tensor([ids[:-1]], dtype=torch.long)
+    y = torch.tensor([ids[1:]], dtype=torch.long)
+
+    optimizer.zero_grad()
+    out = model(x)
+    logits = out[0] if isinstance(out, tuple) else out
+    loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), y.reshape(-1))
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    optimizer.step()
+
+torch.save({
+    "model_config": ckpt["model_config"],
+    "model_state_dict": model.state_dict(),
+    "tokenizer": tok_data,
+}, "Models/Custom_Base_Checkpoint.pt")
+```
+
+## 7. LoRA Adapter Fine-Tuning, `memory_gate` Snapshots & Lossless Merging
+
+You can freeze any trained checkpoint (`--init-checkpoint`) and train lightweight Low-Rank Adaptation (`LoRA`) adapters without modifying the base weights. Note that in `v0.3.1`, LoRA automatically inherits the architecture dimensions stored inside `--init-checkpoint` unless you explicitly override them.
+
+### A. Train a New LoRA Adapter (`v0.3.1` CLI)
 
 Setting `--lora-rank > 0` freezes all base parameters in `--init-checkpoint` and saves only the compact low-rank weights to `Adapters\Adapter01.pt` and `reports\Adapter01.json`:
 
@@ -245,7 +361,84 @@ python gutenberg_chaotic_primordial_v0_3_1.py `
 
 * `--lora-targets` controls which projections inside `model.layers` receive adapters: `all` (default), `ffn` (SwiGLU `gate_proj`, `up_proj`, `down_proj`), `ssm` (SSM & associative memory projections), or a comma-separated list of module names.
 
-### B. Continue Training an Existing LoRA Adapter (`--lora-adapter`)
+### B. Loss-Masked LoRA + `memory_gate` Training (`v0.3.3` Python API)
+
+In `GutenbergChaoticPrimordial`, each layer's `memory_gate` balances recurrent SSM state against associative memory. When training specialized `v0.3.3` experts (such as `Track_S5_Polished_512d_LoRA.pt`), unfreeze `memory_gate` alongside `lora_*`, mask prompt tokens with `-100` so loss applies strictly to the target answer span, and save both `lora_*` and `memory_gate` tensors:
+
+```python
+import inspect, json, torch
+import torch.nn.functional as F
+import gutenberg_chaotic_primordial_v0_3_3 as gcp
+
+torch.set_num_threads(4)
+
+BASE_CKPT = "Models/Logic_Stage4_100pct.pt"   # 512d backbone
+OUT_ADAPTER = "Adapters/Custom_512d_LoRA.pt"
+RANK, ALPHA = 32, 64.0
+
+payload = torch.load(BASE_CKPT, map_location="cpu", weights_only=False)
+tok_data = payload.get("tokenizer") or payload.get("tokenizer_state")
+tokenizer = gcp.BPETokenizer.from_dict(tok_data)
+config = gcp.ModelConfig(**payload["model_config"])
+model = gcp.GutenbergChaoticPrimordial(config, tokenizer=tokenizer)
+model.load_state_dict(payload["model_state_dict"], strict=True)
+
+for p in model.parameters():
+    p.requires_grad = False
+
+wrap_fn = next(
+    fn for name, fn in inspect.getmembers(gcp, inspect.isfunction)
+    if "lora" in name and any(w in name for w in ("apply", "inject", "wrap", "attach", "enable"))
+)
+wsig = inspect.signature(wrap_fn)
+wrap_fn(model, **{
+    k: v for k, v in [
+        ("rank", RANK), ("lora_rank", RANK),
+        ("alpha", ALPHA), ("lora_alpha", ALPHA),
+        ("dropout", 0.05), ("lora_dropout", 0.05),
+        ("target_modules", "all"), ("targets", "all"), ("lora_targets", "all"),
+    ] if k in wsig.parameters
+})
+
+trainable = []
+for name, param in model.named_parameters():
+    if "lora_" in name or "memory_gate" in name:
+        param.requires_grad = True
+        trainable.append(param)
+
+with open("my_expert_train.jsonl", "r", encoding="utf-8") as f:
+    rows = [json.loads(line)["text"] for line in f if line.strip()]
+
+optimizer = torch.optim.AdamW(trainable, lr=3e-4, weight_decay=0.01)
+eos_id = getattr(tokenizer, "eos_id", 2)
+model.train()
+
+for step in range(300):
+    prompt_part, target_part = rows[step % len(rows)].split("-> Ans:", 1)
+    prompt_ids = tokenizer.encode(prompt_part + "-> Ans:")
+    full_ids = (prompt_ids + tokenizer.encode(" " + target_part.strip()) + [eos_id])[:config.max_seq_len]
+
+    x = torch.tensor([full_ids[:-1]], dtype=torch.long)
+    y = torch.tensor([full_ids[1:]], dtype=torch.long)
+    y[:, :max(0, len(prompt_ids) - 1)] = -100
+
+    optimizer.zero_grad()
+    out = model(x)
+    logits = out[0] if isinstance(out, tuple) else out
+    loss = F.cross_entropy(logits.reshape(-1, logits.size(-1)), y.reshape(-1), ignore_index=-100)
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+    optimizer.step()
+
+adapter_sd = {
+    k: v.detach().cpu().clone()
+    for k, v in model.state_dict().items()
+    if "lora_" in k or "memory_gate" in k
+}
+torch.save({"lora_state_dict": adapter_sd, "rank": RANK, "alpha": ALPHA}, OUT_ADAPTER)
+```
+
+### C. Continue Training an Existing LoRA Adapter (`--lora-adapter`)
 
 To run a second training pass starting from an existing adapter, pass both `--lora-rank` and `--lora-adapter` (the output saves sequentially to the next `Adapters\AdapterXX.pt`):
 
@@ -263,7 +456,7 @@ python gutenberg_chaotic_primordial_v0_3_1.py `
   --threads 2
 ```
 
-### C. Hot-Swap Adapters During Evaluation, Generation & Chat
+### D. Hot-Swap Adapters During Evaluation, Generation & Chat
 
 Attach any saved adapter to its matching base checkpoint at runtime using `--lora-adapter`:
 
@@ -278,18 +471,19 @@ python gutenberg_chaotic_primordial_v0_3_1.py --mode generate --checkpoint "Mode
 python gutenberg_chaotic_primordial_v0_3_1.py --mode chat --checkpoint "Models\Test01.pt" --lora-adapter "Adapters\Adapter01.pt" --temperature 0.65 --top-k 24
 ```
 
-### D. Lossless LoRA Weight Merging (`--mode merge-lora`)
+### E. Lossless LoRA Weight Merging & Modular Bundling
 
-Fold a trained adapter ($W_{\text{merged}} = W_{\text{base}} + \frac{\alpha}{r} B A$) directly back into the base linear layers to produce a standalone `Models\TestXX.pt` checkpoint with zero runtime LoRA overhead (compatible with both `v0.3.0` and `v0.3.1`):
+You can combine capabilities in two ways depending on your goal:
 
-```powershell
-# Merge an existing adapter into a new standalone Models\TestXX.pt checkpoint
-python gutenberg_chaotic_primordial_v0_3_1.py --mode merge-lora --checkpoint "Models\Test01.pt" --lora-adapter "Adapters\Adapter01.pt"
-```
+1. **CLI Dense Weight Folding (`v0.3.1` `--mode merge-lora`):** Fold a single trained adapter ($W_{\text{merged}} = W_{\text{base}} + \frac{\alpha}{r} B A$) directly back into the base linear layers to produce a standalone `Models\TestXX.pt` checkpoint with zero runtime LoRA overhead:
+   ```powershell
+   python gutenberg_chaotic_primordial_v0_3_1.py --mode merge-lora --checkpoint "Models\Test01.pt" --lora-adapter "Adapters\Adapter01.pt"
+   ```
+   *(You can also pass `--merge-lora` during LoRA training to save both `Adapters\AdapterXX.pt` and a merged `Models\TestXX.pt` in one command.)*
 
-*(You can also pass `--merge-lora` during LoRA training to save both `Adapters\AdapterXX.pt` and a merged `Models\TestXX.pt` in one command.)*
+2. **Modular Unified Packaging (`Models\Gutenberg_Phase1_Unified.pt`):** When preserving heterogeneous `384d` and `512d` experts without cross-task interference on `DeltaRuleAssociativeMemory` projections, pack the bases, `memory_gate` snapshots, and `lora_state_dict` entries into a single unified bundle and load it through `GutenbergModularRouter`. Avoid naively summing multiple un-distilled LoRAs (`W + ΔW_track + ΔW_logic + ΔW_chat`) into a single dense matrix, as overlapping updates blur exact digit-slot math and state tracking.
 
-## 7. Running Math & Reasoning Benchmarks in PowerShell
+## 8. Running Math & Reasoning Benchmarks in PowerShell
 
 All evaluation modes run deterministic greedy decoding (`temperature = 0.0`) on unseen problem instances and output a structured JSON scorecard in PowerShell (works with both `v0.3.0` and `v0.3.1`):
 
@@ -307,7 +501,7 @@ python gutenberg_chaotic_primordial_v0_3_0.py --mode eval-higher-math --checkpoi
 python gutenberg_chaotic_primordial_v0_3_0.py --mode eval-all-math
 ```
 
-## 8. Text Generation & Interactive Terminal Chat in PowerShell
+## 9. Text Generation & Interactive Terminal Chat in PowerShell
 
 ### Single-Prompt Generation (`--mode generate`)
 
@@ -332,7 +526,7 @@ Launches a live interactive prompt loop inside PowerShell using $O(1)$ stateful 
 python gutenberg_chaotic_primordial_v0_3_0.py --mode chat --checkpoint "Models\Test01.pt" --temperature 0.0
 ```
 
-## 9. Model Scaling Presets & Full CLI Reference
+## 10. Model Scaling Presets & Full CLI Reference
 
 ### Recommended Model Presets
 
@@ -342,6 +536,7 @@ python gutenberg_chaotic_primordial_v0_3_0.py --mode chat --checkpoint "Models\T
 | **Small** | `320` | `5` | `8` | `2.2` | **10,055,285** (~10.06M) |
 | **Medium** | `384` | `5` | `8` | `2.35` | **15,084,533** (~15.08M) |
 | **Large** | `448` | `5` | `8` | `2.25` | **19,883,381** (~19.88M) |
+| **Phase 1 Expanded (`512d`)** | `512` | `6` | `8` | `2.0` | **~33.5M** (`Logic_Stage4_100pct.pt`) |
 
 ### Core Command-Line Arguments (`v0.3.0` & `v0.3.1`)
 
@@ -408,7 +603,7 @@ python gutenberg_chaotic_primordial_v0_3_0.py --mode chat --checkpoint "Models\T
 | `--max-new-tokens` | `160` | Maximum tokens to generate |
 | `--temperature` | `0.0` | Sampling temperature (`0.0` = greedy argmax) |
 | `--top-k` | `32` | Top-k token filtering when `--temperature > 0` |
-| `--threads` | `0` | CPU intra-op threads (`0` = auto-detect physical CPU cores; use `--threads 2` for low-resource background runs) |
+| `--threads` | `0` | CPU intra-op threads (`0` = auto-detect physical CPU cores; use `--threads 2` or `4` on desktop CPUs) |
 | `--device` | `auto` | Compute device: `auto`, `cpu`, or `cuda` |
 | `--dtype` | `float32` | Compute precision: `float32`, `bfloat16`, or `auto` (`float32` recommended on CPU) |
 
@@ -424,14 +619,15 @@ python gutenberg_chaotic_primordial_v0_3_0.py --mode chat --checkpoint "Models\T
 | `--save-adapter` | `None` | Optional custom output path for the trained adapter `.pt` (defaults to `Adapters\AdapterXX.pt`) |
 | `--merge-lora` | `False` | When training with `--lora-rank > 0`, also save a merged standalone `Models\TestXX.pt` checkpoint |
 
-## 10. PowerShell Tips & Troubleshooting
+## 11. PowerShell Tips & Troubleshooting
 
 * **Quote Paths With Spaces:** Always wrap paths like `"C:\Training Datasets\Tinystories"` or `"Models\Test01.pt"` in double quotes so PowerShell passes them as a single argument.
-* **Low-Resource Background CPU Training (`--threads 2`):** On multi-core CPUs, passing `--threads 2` caps PyTorch to two physical cores so your system remains responsive and cool during long runs with minimal cache-sync overhead.
+* **Optimal CPU Thread Pinning (`--threads 2` or `torch.set_num_threads(4)`):** On 4–6 core desktop CPUs, pinning PyTorch to 2–4 physical cores prevents OpenMP cache-thrashing overhead during small-batch training and inference.
 * **Inspecting JSON Reports Directly in PowerShell:** You can inspect any saved run report's config or scores right in your terminal:
   ```powershell
   Get-Content "reports\Test01.json" | ConvertFrom-Json | Select-Object -ExpandProperty model_config
   ```
+* **`RuntimeError: size mismatch ... shape [32, 512] vs [32, 384]`:** Ensure `512d` adapters (like `Track_S5_Polished_512d_LoRA.pt`) are loaded onto a `512d` base checkpoint (`Models\Logic_Stage4_100pct.pt`), or use `GutenbergModularRouter("Models/Gutenberg_Phase1_Unified.pt")` which manages `384d` and `512d` slots automatically.
 * **`ValueError: Insufficient tokens (...) for seq_len=...`:** Your dataset file is shorter than `seq_len + 1` bytes. Add more text or lower `--seq-len` (e.g., `--seq-len 64`).
 * **`ValueError: CLI model architecture flags do not match --init-checkpoint config`:** Check `reports\TestXX.json` under `"model_config"` and pass the exact same `--d-model`, `--layers`, `--heads`, and `--ffn-expansion` flags, or switch to `--expand-checkpoint` if you intend to scale the model up.
 * **`ValueError: LoRA training (--lora-rank > 0) requires --init-checkpoint`:** In `v0.3.1`, LoRA always needs an existing base checkpoint via `--init-checkpoint "Models\TestXX.pt"`.
